@@ -60,12 +60,13 @@ export const Route = createFileRoute("/api/public/devices/ingest")({
         const { data: keyRow } = await db.from("device_keys").select("key_hash").eq("device_id", p.device_id).maybeSingle();
         if (!keyRow || !safeEqual(keyRow.key_hash, await sha256Hex(key))) return json({ error: "Unauthorized" }, 401);
 
-        const [{ data: device }, { data: settings }, { data: security }] = await Promise.all([
-          db.from("devices").select("id, room").eq("id", p.device_id).single(),
-          db.from("settings").select("threshold, persistence, telegram").eq("id", 1).single(),
-          db.from("security_state").select("mode").eq("id", 1).single(),
+        const { data: device } = await db.from("devices").select("id, room, account_id").eq("id", p.device_id).single();
+        if (!device) return json({ error: "Not configured" }, 500);
+        const [{ data: settings }, { data: security }] = await Promise.all([
+          db.from("settings").select("threshold, persistence, telegram").eq("account_id", device.account_id).single(),
+          db.from("security_state").select("mode").eq("account_id", device.account_id).single(),
         ]);
-        if (!device || !settings || !security) return json({ error: "Not configured" }, 500);
+        if (!settings || !security) return json({ error: "Not configured" }, 500);
 
         const confidence = normalizeConfidence(p.confidence);
         const state: PresenceState = toState(p.presence, confidence, settings.threshold);
@@ -73,7 +74,7 @@ export const Route = createFileRoute("/api/public/devices/ingest")({
         const iso = new Date(ts).toISOString();
 
         const { error: insErr } = await db.from("presence_events").insert({
-          device_id: device.id, room: device.room, state, confidence, signal_strength: p.rssi ?? null, ts: iso, mode: security.mode,
+          device_id: device.id, room: device.room, state, confidence, signal_strength: p.rssi ?? null, ts: iso, mode: security.mode, account_id: device.account_id,
         });
         if (insErr) return json({ error: "Could not save event" }, 500);
 
@@ -81,12 +82,12 @@ export const Route = createFileRoute("/api/public/devices/ingest")({
           status: "online", last_seen: new Date().toISOString(),
           ...(p.rssi !== undefined ? { signal_strength: p.rssi } : {}),
           ...(p.uptime !== undefined ? { uptime_seconds: p.uptime } : {}),
-        }).eq("id", device.id);
+        }).eq("id", device.id).eq("account_id", device.account_id);
 
         // Threshold + persistence check over this device's recent readings
         const windowStart = new Date(ts - (settings.persistence + 120) * 1000).toISOString();
         const { data: recent } = await db.from("presence_events").select("state, confidence, ts")
-          .eq("device_id", device.id).gte("ts", windowStart).lte("ts", iso).order("ts", { ascending: false }).limit(500);
+          .eq("device_id", device.id).eq("account_id", device.account_id).gte("ts", windowStart).lte("ts", iso).order("ts", { ascending: false }).limit(500);
         const result = evaluatePersistence(
           (recent ?? []).map((r) => ({ state: r.state as PresenceState, confidence: Number(r.confidence), ts: Date.parse(r.ts) })),
           settings.threshold, settings.persistence,
@@ -96,11 +97,11 @@ export const Route = createFileRoute("/api/public/devices/ingest")({
         let telegramSent = false;
         if (result.confirmed && security.mode === "Armed" && result.streakStart !== null) {
           const { count } = await db.from("alerts").select("id", { count: "exact", head: true })
-            .eq("device_id", device.id).eq("kind", "intrusion").eq("acknowledged", false)
+            .eq("account_id", device.account_id).eq("device_id", device.id).eq("kind", "intrusion").eq("acknowledged", false)
             .gte("created_at", new Date(result.streakStart - 5000).toISOString());
           if (!count) {
             await db.from("alerts").insert({
-              device_id: device.id, room: device.room, kind: "intrusion", confidence, mode: security.mode,
+              device_id: device.id, room: device.room, kind: "intrusion", confidence, mode: security.mode, account_id: device.account_id,
               message: `Intrusion in ${device.room} while Armed (${confidence}% confidence, ${device.id})`,
             });
             alertCreated = true;

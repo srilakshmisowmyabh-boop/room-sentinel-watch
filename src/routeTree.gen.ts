@@ -15,6 +15,7 @@ import { Route as AboutRouteImport } from './routes/about'
 import { Route as HowItWorksRouteImport } from './routes/how-it-works'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as ResetPasswordRouteImport } from './routes/reset-password'
+import { Route as ViewerConfirmationRouteImport } from './routes/viewer-confirmation'
 import { Route as AuthenticatedActivityRouteImport } from './routes/_authenticated/activity'
 import { Route as AuthenticatedDashboardRouteImport } from './routes/_authenticated/dashboard'
 import { Route as AuthenticatedEventsRouteImport } from './routes/_authenticated/events'
@@ -49,6 +50,11 @@ const LoginRoute = LoginRouteImport.update({
 const ResetPasswordRoute = ResetPasswordRouteImport.update({
   id: '/reset-password',
   path: '/reset-password',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ViewerConfirmationRoute = ViewerConfirmationRouteImport.update({
+  id: '/viewer-confirmation',
+  path: '/viewer-confirmation',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AuthenticatedActivityRoute = AuthenticatedActivityRouteImport.update({
@@ -88,6 +94,7 @@ export interface FileRoutesByFullPath {
   '/how-it-works': typeof HowItWorksRoute
   '/login': typeof LoginRoute
   '/reset-password': typeof ResetPasswordRoute
+  '/viewer-confirmation': typeof ViewerConfirmationRoute
   '/activity': typeof AuthenticatedActivityRoute
   '/dashboard': typeof AuthenticatedDashboardRoute
   '/events': typeof AuthenticatedEventsRoute
@@ -101,6 +108,7 @@ export interface FileRoutesByTo {
   '/how-it-works': typeof HowItWorksRoute
   '/login': typeof LoginRoute
   '/reset-password': typeof ResetPasswordRoute
+  '/viewer-confirmation': typeof ViewerConfirmationRoute
   '/activity': typeof AuthenticatedActivityRoute
   '/dashboard': typeof AuthenticatedDashboardRoute
   '/events': typeof AuthenticatedEventsRoute
@@ -116,6 +124,7 @@ export interface FileRoutesById {
   '/how-it-works': typeof HowItWorksRoute
   '/login': typeof LoginRoute
   '/reset-password': typeof ResetPasswordRoute
+  '/viewer-confirmation': typeof ViewerConfirmationRoute
   '/_authenticated/activity': typeof AuthenticatedActivityRoute
   '/_authenticated/dashboard': typeof AuthenticatedDashboardRoute
   '/_authenticated/events': typeof AuthenticatedEventsRoute
@@ -131,6 +140,7 @@ export interface FileRouteTypes {
     | '/how-it-works'
     | '/login'
     | '/reset-password'
+    | '/viewer-confirmation'
     | '/activity'
     | '/dashboard'
     | '/events'
@@ -144,6 +154,7 @@ export interface FileRouteTypes {
     | '/how-it-works'
     | '/login'
     | '/reset-password'
+    | '/viewer-confirmation'
     | '/activity'
     | '/dashboard'
     | '/events'
@@ -158,6 +169,7 @@ export interface FileRouteTypes {
     | '/how-it-works'
     | '/login'
     | '/reset-password'
+    | '/viewer-confirmation'
     | '/_authenticated/activity'
     | '/_authenticated/dashboard'
     | '/_authenticated/events'
@@ -173,6 +185,7 @@ export interface RootRouteChildren {
   HowItWorksRoute: typeof HowItWorksRoute
   LoginRoute: typeof LoginRoute
   ResetPasswordRoute: typeof ResetPasswordRoute
+  ViewerConfirmationRoute: typeof ViewerConfirmationRoute
   ApiPublicDevicesIngestRoute: typeof ApiPublicDevicesIngestRoute
 }
 
@@ -218,6 +231,13 @@ declare module '@tanstack/react-router' {
       path: '/reset-password'
       fullPath: '/reset-password'
       preLoaderRoute: typeof ResetPasswordRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/viewer-confirmation': {
+      id: '/viewer-confirmation'
+      path: '/viewer-confirmation'
+      fullPath: '/viewer-confirmation'
+      preLoaderRoute: typeof ViewerConfirmationRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/_authenticated/activity': {
@@ -291,6 +311,7 @@ const rootRouteChildren: RootRouteChildren = {
   HowItWorksRoute: HowItWorksRoute,
   LoginRoute: LoginRoute,
   ResetPasswordRoute: ResetPasswordRoute,
+  ViewerConfirmationRoute: ViewerConfirmationRoute,
   ApiPublicDevicesIngestRoute: ApiPublicDevicesIngestRoute,
 }
 export const routeTree = rootRouteImport

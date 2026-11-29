@@ -17,6 +17,7 @@ export interface AuthState {
   signedIn: boolean;
   userId: string | null;
   email: string | null;
+  accountId: string | null;
   displayName: string | null;
   authRole: Role | null;
   signOut: () => Promise<void>;
@@ -29,22 +30,22 @@ export interface LiveExtras extends AuthState {
 
 export function useAuthState(): AuthState {
   const router = useRouter();
-  const [st, setSt] = useState<Omit<AuthState, "signOut">>({ authReady: false, signedIn: false, userId: null, email: null, displayName: null, authRole: null });
+  const [st, setSt] = useState<Omit<AuthState, "signOut">>({ authReady: false, signedIn: false, userId: null, email: null, accountId: null, displayName: null, authRole: null });
 
   const load = useCallback(async () => {
     const { data: { user } } = await supabase.auth.getUser();
-    if (!user) { setSt({ authReady: true, signedIn: false, userId: null, email: null, displayName: null, authRole: null }); return; }
+    if (!user) { setSt({ authReady: true, signedIn: false, userId: null, email: null, accountId: null, displayName: null, authRole: null }); return; }
     const [{ data: roles }, { data: prof }] = await Promise.all([
-      supabase.from("user_roles").select("role").eq("user_id", user.id).is("revoked_at", null),
-      supabase.from("profiles").select("display_name").eq("id", user.id).maybeSingle(),
+      supabase.from("user_roles").select("role,account_id").eq("user_id", user.id).is("revoked_at", null),
+      supabase.from("profiles").select("display_name,account_id").eq("id", user.id).maybeSingle(),
     ]);
     const authRole: Role | null = roles?.some((r) => r.role === "owner") ? "owner" : roles?.length ? "viewer" : null;
     if (!authRole) {
       await supabase.auth.signOut({ scope: "local" });
-      setSt({ authReady: true, signedIn: false, userId: null, email: null, displayName: null, authRole: null });
+      setSt({ authReady: true, signedIn: false, userId: null, email: null, accountId: null, displayName: null, authRole: null });
       return;
     }
-    setSt({ authReady: true, signedIn: true, userId: user.id, email: user.email ?? null, displayName: prof?.display_name ?? null, authRole });
+    setSt({ authReady: true, signedIn: true, userId: user.id, email: user.email ?? null, accountId: roles?.[0]?.account_id ?? prof?.account_id ?? null, displayName: prof?.display_name ?? null, authRole });
   }, []);
 
   useEffect(() => {
@@ -53,9 +54,11 @@ export function useAuthState(): AuthState {
       if (event !== "SIGNED_IN" && event !== "SIGNED_OUT" && event !== "USER_UPDATED") return;
       setTimeout(() => { load(); router.invalidate(); }, 0);
     });
+    const membershipChanged = () => { void load(); router.invalidate(); };
+    window.addEventListener("senseguard-membership-updated", membershipChanged);
     const interval = setInterval(() => { load(); }, 15000);
     const channel = supabase.channel("senseguard-membership").on("postgres_changes", { event: "UPDATE", schema: "public", table: "user_roles" }, () => { load(); router.invalidate(); }).subscribe();
-    return () => { data.subscription.unsubscribe(); clearInterval(interval); supabase.removeChannel(channel); };
+    return () => { data.subscription.unsubscribe(); window.removeEventListener("senseguard-membership-updated", membershipChanged); clearInterval(interval); supabase.removeChannel(channel); };
   }, [load, router]);
 
   const signOut = useCallback(async () => {
@@ -78,24 +81,27 @@ export function useLiveGuard(enabled: boolean, auth: AuthState) {
   const [draft, setDraft] = useState<Settings | null>(null);
   const [now, setNow] = useState(() => Date.now());
 
+  const accountId = auth.accountId;
   const fetchers = useMemo(() => ({
-    devices: async () => { const { data } = await supabase.from("devices").select("*").order("id"); if (data) setDevices(data); },
-    presence_events: async () => { const { data } = await supabase.from("presence_events").select("*").order("ts", { ascending: false }).limit(300); if (data) setEvents(data); },
-    alerts: async () => { const { data } = await supabase.from("alerts").select("*").order("created_at", { ascending: false }).limit(200); if (data) setAlerts(data); },
-    security_state: async () => { const { data } = await supabase.from("security_state").select("*").eq("id", 1).maybeSingle(); if (data) setSecurity(data); },
-    settings: async () => { const { data } = await supabase.from("settings").select("*").eq("id", 1).maybeSingle(); if (data) { setSettingsRow(data); setDraft(null); } },
-  }), []);
+    devices: async () => { if (!accountId) return; const { data } = await supabase.from("devices").select("*").eq("account_id", accountId).order("id"); if (data) setDevices(data); },
+    presence_events: async () => { if (!accountId) return; const { data } = await supabase.from("presence_events").select("*").eq("account_id", accountId).order("ts", { ascending: false }).limit(300); if (data) setEvents(data); },
+    alerts: async () => { if (!accountId) return; const { data } = await supabase.from("alerts").select("*").eq("account_id", accountId).order("created_at", { ascending: false }).limit(200); if (data) setAlerts(data); },
+    security_state: async () => { if (!accountId) return; const { data } = await supabase.from("security_state").select("*").eq("account_id", accountId).maybeSingle(); if (data) setSecurity(data); },
+    settings: async () => { if (!accountId) return; const { data } = await supabase.from("settings").select("*").eq("account_id", accountId).maybeSingle(); if (data) { setSettingsRow(data); setDraft(null); } },
+  }), [accountId]);
 
   useEffect(() => {
-    if (!enabled) { setDevices([]); setEvents([]); setAlerts([]); setSecurity(null); setSettingsRow(null); setDraft(null); return; }
+    if (!enabled || !accountId) { setDevices([]); setEvents([]); setAlerts([]); setSecurity(null); setSettingsRow(null); setDraft(null); return; }
     Object.values(fetchers).forEach((f) => f());
     const ch = supabase.channel("senseguard-live");
     (Object.keys(fetchers) as (keyof typeof fetchers)[]).forEach((t) =>
-      ch.on("postgres_changes", { event: "*", schema: "public", table: t }, () => fetchers[t]()));
+      ch.on("postgres_changes", { event: "*", schema: "public", table: t, filter: `account_id=eq.${accountId}` }, () => fetchers[t]()));
     ch.subscribe();
     const tick = setInterval(() => setNow(Date.now()), 5000);
-    return () => { supabase.removeChannel(ch); clearInterval(tick); };
-  }, [enabled, auth.userId, fetchers]);
+    const refreshMembership = () => { Object.values(fetchers).forEach((fetcher) => fetcher()); };
+    window.addEventListener("senseguard-membership-updated", refreshMembership);
+    return () => { supabase.removeChannel(ch); clearInterval(tick); window.removeEventListener("senseguard-membership-updated", refreshMembership); };
+  }, [enabled, auth.userId, accountId, fetchers]);
 
   const nodes: NodeInfo[] = devices.map((d) => ({
     id: d.id, label: d.name, rssi: d.signal_strength ?? -100,
@@ -134,26 +140,29 @@ export function useLiveGuard(enabled: boolean, auth: AuthState) {
   const fail = (msg: string, error: unknown) => { if (error) { toast.error(msg); return true; } return false; };
 
   const setMode = async (m: SecurityMode) => {
-    if (m === "ALARM") return;
-    const { data, error } = await supabase.from("security_state").update({ mode: MODE_TO_DB[m], updated_at: new Date().toISOString(), updated_by: auth.userId }).eq("id", 1).select();
+    if (m === "ALARM" || !accountId) return;
+    const { data, error } = await supabase.from("security_state").update({ mode: MODE_TO_DB[m], updated_at: new Date().toISOString(), updated_by: auth.userId }).eq("account_id", accountId).select();
     if (!fail("Only the Owner can change the security mode.", error || !data?.length)) fetchers.security_state();
   };
   const silence = async () => {
-    const { data, error } = await supabase.from("alerts").update({ acknowledged: true, acknowledged_by: auth.userId }).eq("acknowledged", false).select();
+    if (!accountId) return;
+    const { data, error } = await supabase.from("alerts").update({ acknowledged: true, acknowledged_by: auth.userId }).eq("account_id", accountId).eq("acknowledged", false).select();
     if (!fail("Only the Owner can silence alerts.", error || (openIntrusion && !data?.length))) fetchers.alerts();
   };
   const saveSettings = async () => {
+    if (!accountId) return;
     const s = settings;
     const [a, b] = await Promise.all([
-      supabase.from("settings").update({ threshold: s.threshold, persistence: s.persistence, clear_time: s.clearTime, alarm_duration: s.alarmDuration, telegram: s.telegram, updated_at: new Date().toISOString() }).eq("id", 1).select(),
-      supabase.from("security_state").update({ entry_delay: s.entryDelay, exit_delay: s.exitDelay }).eq("id", 1).select(),
+      supabase.from("settings").update({ threshold: s.threshold, persistence: s.persistence, clear_time: s.clearTime, alarm_duration: s.alarmDuration, telegram: s.telegram, updated_at: new Date().toISOString() }).eq("account_id", accountId).select(),
+      supabase.from("security_state").update({ entry_delay: s.entryDelay, exit_delay: s.exitDelay }).eq("account_id", accountId).select(),
     ]);
     if (fail("Only the Owner can change settings.", a.error || b.error || !a.data?.length)) return;
     toast.success("Settings saved");
     fetchers.settings(); fetchers.security_state();
   };
   const setTelegram = async (on: boolean) => {
-    const { data, error } = await supabase.from("settings").update({ telegram: on, updated_at: new Date().toISOString() }).eq("id", 1).select();
+    if (!accountId) return;
+    const { data, error } = await supabase.from("settings").update({ telegram: on, updated_at: new Date().toISOString() }).eq("account_id", accountId).select();
     if (fail("Only the Owner can change Telegram alerts.", error || !data?.length)) return;
     toast.success(on ? "Telegram alerts on" : "Telegram alerts off");
     if (draft) setDraft({ ...draft, telegram: on });

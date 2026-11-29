@@ -2,11 +2,13 @@ import { describe, expect, it } from "vitest";
 import {
   checkLockout,
   EMAIL_FAIL_LIMIT,
+  hashViewerPassword,
   hashPasskey,
   IP_FAIL_LIMIT,
   LOCKOUT_WINDOW_MINUTES,
   ownerSignupSchema,
   viewerAccessSchema,
+  verifyViewerPassword,
 } from "@/lib/viewer-schemas";
 
 describe("Viewer guessing protection", () => {
@@ -19,15 +21,27 @@ describe("Viewer guessing protection", () => {
 
 describe("Account forms", () => {
   it("requires a viewer passkey of at least 8 characters for the Owner sign-up", () => {
-    expect(ownerSignupSchema.safeParse({ name: "Owner", email: "owner@example.com", password: "valid-password", viewerPasskey: "" }).success).toBe(false);
-    expect(ownerSignupSchema.safeParse({ name: "Owner", email: "owner@example.com", password: "valid-password", viewerPasskey: "short" }).success).toBe(false);
-    expect(ownerSignupSchema.safeParse({ name: "Owner", email: "owner@example.com", password: "valid-password", viewerPasskey: "long-enough" }).success).toBe(true);
+    expect(ownerSignupSchema.safeParse({ name: "Owner", email: "owner@example.com", password: "valid-password", viewerPassword: "" }).success).toBe(false);
+    expect(ownerSignupSchema.safeParse({ name: "Owner", email: "owner@example.com", password: "valid-password", viewerPassword: "short" }).success).toBe(false);
+    expect(ownerSignupSchema.safeParse({ name: "Owner", email: "owner@example.com", password: "valid-password", viewerPassword: "long-enough" }).success).toBe(true);
   });
-  it("requires name, email and passkey for viewer access — never a password", () => {
-    expect(viewerAccessSchema.safeParse({ name: "Ada", email: "ada@example.com", passkey: "" }).success).toBe(false);
-    expect(viewerAccessSchema.safeParse({ name: "Ada", email: "ada@example.com", passkey: "shared-key" }).success).toBe(true);
-    expect("password" in viewerAccessSchema.shape).toBe(false);
+  it("requires the account ID, name, email and Viewer password", () => {
+    expect(viewerAccessSchema.safeParse({ accountId: "SG-12345", name: "Ada", email: "ada@example.com", viewerPassword: "" }).success).toBe(false);
+    expect(viewerAccessSchema.safeParse({ accountId: "SG-12345", name: "Ada", email: "ada@example.com", viewerPassword: "viewer-password" }).success).toBe(true);
+    expect(viewerAccessSchema.safeParse({ accountId: "12345", name: "Ada", email: "ada@example.com", viewerPassword: "viewer-password" }).success).toBe(false);
   });
   it("hashes passkeys using SHA-256 rather than storing plaintext", async () =>
     expect(await hashPasskey("abc")).toBe("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
+  it("stores Viewer passwords as salted PBKDF2 hashes and rejects mismatches", async () => {
+    const stored = await hashViewerPassword("viewer-password");
+    expect(stored).toMatch(/^pbkdf2-sha256\$600000\$/);
+    expect(stored).not.toContain("viewer-password");
+    expect(await verifyViewerPassword("viewer-password", stored, null)).toBe(true);
+    expect(await verifyViewerPassword("wrong-password", stored, null)).toBe(false);
+  });
+  it("keeps migrated accounts able to verify their old Viewer credential until rotated", async () => {
+    const legacy = await hashPasskey("legacy-passkey");
+    expect(await verifyViewerPassword("legacy-passkey", null, legacy)).toBe(true);
+    expect(await verifyViewerPassword("wrong-password", null, legacy)).toBe(false);
+  });
 });

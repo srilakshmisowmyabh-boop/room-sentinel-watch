@@ -14,6 +14,6 @@
 - ESP32 readings arrive only via `/api/public/devices/ingest`, authenticated by per-device keys stored as SHA-256 hashes in `device_keys` (no client access). Why: devices can't hold user sessions.
 - Alert threshold/persistence rules live in `src/lib/detection.ts` (pure, unit-tested). Why: one tested source of truth.
 - `GuardProvider` switches between live Cloud data (`live-store.tsx`) and simulated data (Demo mode, per browser). Why: pages consume one `useGuard()` interface.
-- Each registration creates an isolated tenant with separate Owner and Viewer auth identities; every business-data query and row policy is scoped to that tenant. Why: public signups must not create a global Owner or expose another account's data.
+- Public registration provisions its own tenant; Owner/Viewer role claims and account IDs are server assigned, Viewer credentials are account-scoped, and Viewer sessions require verified email. Why: public signup and shared access must not cross tenant or mailbox boundaries.
 - Viewer revocation sets membership revoked_at before banning the Auth account; all membership policies exclude revoked rows. Why: existing tokens immediately lose database access and future sign-ins are blocked.
 - Owner Viewer management uses authenticated server functions and owner-scoped database RPCs. Why: private emails and sign-in timestamps never appear in public queries.

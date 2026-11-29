@@ -20,18 +20,21 @@ export type Database = {
           created_at: string
           owner_user_id: string | null
           viewer_password_hash: string | null
+          viewer_password_hash_v2: string | null
         }
         Insert: {
           account_id: string
           created_at?: string
           owner_user_id?: string | null
           viewer_password_hash?: string | null
+          viewer_password_hash_v2?: string | null
         }
         Update: {
           account_id?: string
           created_at?: string
           owner_user_id?: string | null
           viewer_password_hash?: string | null
+          viewer_password_hash_v2?: string | null
         }
         Relationships: []
       }
@@ -581,6 +584,7 @@ export type Database = {
           is_owner: boolean
         }[]
       }
+      claim_viewer_session: { Args: { _session_id: string }; Returns: boolean }
       current_account_id: { Args: never; Returns: string }
       device_has_key: { Args: { _device_id: string }; Returns: boolean }
       has_role: {
@@ -606,6 +610,14 @@ export type Database = {
       }
       revoke_viewer: { Args: { _id: string }; Returns: string }
       rotate_device_key: { Args: { _device_id: string }; Returns: string }
+      rotate_viewer_password: {
+        Args: { _account_id: string; _password_hash: string }
+        Returns: undefined
+      }
+      set_viewer_blocked: {
+        Args: { _account_id: string; _blocked: boolean; _user_id: string }
+        Returns: undefined
+      }
       write_activity: {
         Args: {
           _action: string
