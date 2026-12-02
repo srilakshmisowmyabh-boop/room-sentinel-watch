@@ -60,8 +60,8 @@ export const Route = createFileRoute("/api/public/devices/ingest")({
         const { data: keyRow } = await db.from("device_keys").select("key_hash").eq("device_id", p.device_id).maybeSingle();
         if (!keyRow || !safeEqual(keyRow.key_hash, await sha256Hex(key))) return json({ error: "Unauthorized" }, 401);
 
-        const { data: device } = await db.from("devices").select("id, room, account_id").eq("id", p.device_id).single();
-        if (!device) return json({ error: "Not configured" }, 500);
+        const { data: device } = await db.from("devices").select("id, room, account_id, status").eq("id", p.device_id).single();
+        if (!device || device.status === "removed") return json({ error: "Not configured" }, 404);
         const [{ data: settings }, { data: security }] = await Promise.all([
           db.from("settings").select("threshold, persistence, telegram").eq("account_id", device.account_id).single(),
           db.from("security_state").select("mode").eq("account_id", device.account_id).single(),

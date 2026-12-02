@@ -1,8 +1,11 @@
 import { useEffect, useState } from "react";
-import { Copy, KeyRound, Save } from "lucide-react";
+import { Copy, KeyRound, Save, Trash2 } from "lucide-react";
+import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
 import { supabase } from "@/integrations/supabase/client";
 import { useGuard } from "@/lib/demo-store";
+import { removeDevice } from "@/lib/devices.functions";
 
 const input = "w-full rounded-lg border border-input bg-background/60 px-3 py-2 text-sm outline-none focus:border-ring";
 
@@ -24,6 +27,7 @@ function DeviceRow({ id, name: n0, room: r0 }: { id: string; name: string; room:
   const [room, setRoom] = useState(r0);
   const [hasKey, setHasKey] = useState<boolean | null>(null);
   const [newKey, setNewKey] = useState<string | null>(null);
+  const remove = useServerFn(removeDevice);
   useEffect(() => { setName(n0); setRoom(r0); }, [n0, r0]);
   useEffect(() => { supabase.rpc("device_has_key", { _device_id: id }).then(({ data }) => setHasKey(!!data)); }, [id, newKey]);
 
@@ -39,15 +43,26 @@ function DeviceRow({ id, name: n0, room: r0 }: { id: string; name: string; room:
     if (error || !data) { toast.error("Only the Owner can manage device keys."); return; }
     setNewKey(data);
   };
+  const removeFromAccount = async () => {
+    if (!window.confirm(`Remove ${id} from this account? Its pairing key will be revoked, and its event history will remain.`)) return;
+    try {
+      const result = await remove({ data: { deviceId: id } });
+      if (!result.ok) { toast.error(result.message); return; }
+      toast.success(`${id} removed`);
+    } catch {
+      toast.error("Unable to remove the device. Please try again.");
+    }
+  };
 
   return (
     <div className="rounded-xl border border-border p-4">
-      <div className="grid gap-3 md:grid-cols-[110px_1fr_1fr_auto_auto] md:items-center">
+      <div className="grid gap-3 md:grid-cols-[110px_1fr_1fr_auto_auto_auto] md:items-center">
         <span className="font-mono text-sm text-cyan">{id}</span>
         <input className={input} value={name} onChange={(e) => setName(e.target.value)} aria-label={`${id} name`} />
         <input className={input} value={room} onChange={(e) => setRoom(e.target.value)} aria-label={`${id} room`} />
         <button onClick={save} className="inline-flex items-center justify-center gap-2 rounded-lg border border-border px-3 py-2 text-sm font-semibold hover:bg-accent"><Save className="h-4 w-4" />Save</button>
         <button onClick={rotate} className="inline-flex items-center justify-center gap-2 rounded-lg border border-border px-3 py-2 text-sm font-semibold hover:bg-accent"><KeyRound className="h-4 w-4" />{hasKey ? "New key" : "Create key"}</button>
+        <Button type="button" variant="destructive" size="sm" onClick={removeFromAccount}><Trash2 className="h-4 w-4" />Remove</Button>
       </div>
       {newKey && (
         <div className="mt-3 flex flex-wrap items-center gap-2 rounded-lg bg-muted/60 p-3">

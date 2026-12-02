@@ -11,6 +11,34 @@ export const ownerSignupSchema = z.object({
   password: passwordSchema,
   viewerPassword: viewerPasswordSchema,
 });
+
+export function ownerSignupFailureMessage(error: unknown): string {
+  const record = typeof error === "object" && error !== null ? error as Record<string, unknown> : {};
+  const message = typeof error === "string" ? error : typeof record.message === "string" ? record.message : "";
+  const code = typeof record.code === "string" ? record.code : "";
+  const status = typeof record.status === "number" ? record.status : undefined;
+  const details = [message, code, typeof record.error_description === "string" ? record.error_description : ""]
+    .join(" ")
+    .toLowerCase();
+
+  if (status === 429 || /rate.?limit|too many|over_email_send_rate_limit|request limit/.test(details)) {
+    return "Too many account creation attempts. Please wait a few minutes and try again.";
+  }
+  if (/email_exists|already registered|already exists|user already|email.*already in use/.test(details)) {
+    return "This email is already in use. Please sign in or use a different email.";
+  }
+  if (/weak_password|password.*weak|password.*short|password.*length|password should|password must/.test(details)) {
+    return "The password is too weak. Use at least 8 characters and choose a different password.";
+  }
+  if (/invalid email|email address is invalid|email.*valid/.test(details)) {
+    return "Enter a valid email address.";
+  }
+  if (/signup.*disabled|signups.*disabled|sign-up.*disabled/.test(details)) {
+    return "Account creation is currently unavailable. Please try again later.";
+  }
+  return "Unable to complete account setup. Please try again shortly.";
+}
+
 export const viewerAccessSchema = z.object({
   accountId: z.string().trim().regex(/^SG-[0-9]{5}$/, "Enter a valid account ID."),
   name: viewerNameSchema,

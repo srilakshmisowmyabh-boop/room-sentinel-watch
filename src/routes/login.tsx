@@ -9,7 +9,7 @@ import { useGuard } from "@/lib/demo-store";
 import { cn } from "@/lib/utils";
 import { useServerFn } from "@tanstack/react-start";
 import { recordOwnerSignIn, registerOwner, viewerAccess } from "@/lib/viewers.functions";
-import { ownerSignupSchema, viewerAccessSchema } from "@/lib/viewer-schemas";
+import { ownerSignupFailureMessage, ownerSignupSchema, viewerAccessSchema } from "@/lib/viewer-schemas";
 
 export const Route = createFileRoute("/login")({
   head: () => ({
@@ -54,6 +54,15 @@ function Login() {
   const [viewerPassword2, setViewerPassword2] = useState("");
 
   useEffect(() => { if (g.authReady && g.signedIn) nav({ to: "/dashboard" }); }, [g.authReady, g.signedIn, nav]);
+  useEffect(() => {
+    if (window.location.hash === "#signup") {
+      setTab("signup");
+      setChooser(false);
+    } else if (window.location.hash === "#login") {
+      setTab("login");
+      setChooser(false);
+    }
+  }, []);
 
   const signupHints: [boolean, string][] = [
     [name.trim().length > 0, "Name entered"],
@@ -137,7 +146,7 @@ function Login() {
       recordSignIn().catch(() => undefined);
       toast.success(`Account created · ID ${result.accountId}`);
       nav({ to: "/dashboard" });
-    } catch { setErr("Unable to create account. Please try again."); }
+    } catch (error) { setErr(ownerSignupFailureMessage(error)); }
     finally { setBusy(false); }
   };
 

@@ -11,6 +11,7 @@ import {
   LOCKOUT_MESSAGE,
   LOCKOUT_WINDOW_MINUTES,
   ownerSignupSchema,
+  ownerSignupFailureMessage,
   viewerAccessSchema,
   viewerPasswordSchema,
   verifyViewerPassword,
@@ -42,58 +43,98 @@ export const registerOwner = createServerFn({ method: "POST" })
   .validator((input: unknown) => ownerSignupSchema.parse(input))
   .handler(async ({ data }) => {
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-    const passwordHash = await hashViewerPassword(data.viewerPassword);
     let accountId: string | null = null;
-    for (let attempt = 0; attempt < 20; attempt += 1) {
-      const candidate = randomAccountId();
-      const { error } = await supabaseAdmin.from("accounts").insert({ account_id: candidate, viewer_password_hash_v2: passwordHash });
-      if (!error) { accountId = candidate; break; }
-      if (error.code !== "23505") return { ok: false as const, message: "Unable to create account. Please try again." };
-    }
-    if (!accountId) return { ok: false as const, message: "Unable to assign an account ID. Please try again." };
+    let createdUserId: string | null = null;
+    let stage = "prepare_viewer_password";
+    const logFailure = (error: unknown) => {
+      const record = typeof error === "object" && error !== null ? error as Record<string, unknown> : {};
+      const code = typeof record.code === "string" ? record.code : undefined;
+      const status = typeof record.status === "number" ? record.status : undefined;
+      const message = typeof record.message === "string" ? record.message : typeof error === "string" ? error : "";
+      const safeMessage = message.split(data.email).join("[email]").slice(0, 200);
+      console.error("[owner-signup]", { stage, code, status, message: safeMessage });
+    };
+    const cleanPartialRegistration = async () => {
+      if (createdUserId) {
+        const { error } = await supabaseAdmin.auth.admin.deleteUser(createdUserId);
+        if (error) console.error("[owner-signup] cleanup_auth_user_failed", { code: error.code });
+      }
+      if (accountId) {
+        const { error } = await supabaseAdmin.from("accounts").delete().eq("account_id", accountId);
+        if (error) console.error("[owner-signup] cleanup_account_failed", { code: error.code });
+      }
+    };
 
-    const { data: created, error } = await supabaseAdmin.auth.admin.createUser({
-      email: data.email,
-      password: data.password,
-      email_confirm: true,
-      user_metadata: { display_name: data.name },
-      app_metadata: { account_id: accountId, account_role: "owner" },
-    });
-    if (error || !created.user) {
-      const raw = (error?.message ?? "").toLowerCase();
-      let message = "Unable to create account. Please try again.";
-      if (raw.includes("already") || raw.includes("registered") || raw.includes("duplicate")) message = "This email is already registered. Try signing in instead.";
-      else if (raw.includes("password") && (raw.includes("weak") || raw.includes("short") || raw.includes("length"))) message = "The password is too weak. Use at least 8 characters.";
-      else if (raw.includes("compromised") || raw.includes("breach") || raw.includes("leaked") || raw.includes("pwned")) message = "This password has appeared in a data leak. Please choose a different one.";
-      else if (raw.includes("signups") || raw.includes("sign-up") || raw.includes("disabled")) message = "Account sign-ups are currently disabled.";
-      await supabaseAdmin.from("accounts").delete().eq("account_id", accountId);
-      return { ok: false as const, message };
-    }
+    try {
+      const passwordHash = await hashViewerPassword(data.viewerPassword);
+      stage = "insert_account";
+      for (let attempt = 0; attempt < 20; attempt += 1) {
+        const candidate = randomAccountId();
+        const { error } = await supabaseAdmin.from("accounts").insert({ account_id: candidate, viewer_password_hash_v2: passwordHash });
+        if (!error) { accountId = candidate; break; }
+        if (error.code !== "23505") {
+          logFailure(error);
+          return { ok: false as const, message: ownerSignupFailureMessage(error) };
+        }
+      }
+      if (!accountId) {
+        const error = new Error("Unable to assign an account ID after repeated collisions.");
+        logFailure(error);
+        return { ok: false as const, message: "Unable to assign an account ID. Please try again." };
+      }
 
-    const devices = [1, 2, 3].map((node) => ({
-      id: `${accountId}-ESP32-${node}`,
-      name: `ESP32-${node}`,
-      room: "Living Room",
-      status: "offline",
-      uptime_seconds: 0,
-      account_id: accountId,
-    }));
-    const [{ error: settingsError }, { error: securityError }, { error: devicesError }] = await Promise.all([
-      supabaseAdmin.from("settings").insert({ account_id: accountId }),
-      supabaseAdmin.from("security_state").insert({ account_id: accountId }),
-      supabaseAdmin.from("devices").insert(devices),
-    ]);
-    if (settingsError || securityError || devicesError) {
-      await supabaseAdmin.auth.admin.deleteUser(created.user.id);
-      await supabaseAdmin.from("accounts").delete().eq("account_id", accountId);
-      return { ok: false as const, message: "Unable to finish setting up the account. Please try again." };
-    }
+      stage = "create_owner_auth_user";
+      const { data: created, error } = await supabaseAdmin.auth.admin.createUser({
+        email: data.email,
+        password: data.password,
+        email_confirm: true,
+        user_metadata: { display_name: data.name },
+        app_metadata: { account_id: accountId, account_role: "owner" },
+      });
+      if (error || !created.user) {
+        const failure = error ?? new Error("The authentication service did not return a user.");
+        logFailure(failure);
+        await cleanPartialRegistration();
+        return { ok: false as const, message: ownerSignupFailureMessage(failure) };
+      }
+      createdUserId = created.user.id;
 
-    await supabaseAdmin.rpc("write_activity", {
-      _actor: created.user.id, _action: "owner_registered", _old: null,
-      _new: { account_id: accountId, name: data.name, email: data.email }, _name: data.name, _email: data.email, _role: "owner",
-    });
-    return { ok: true as const, message: "Owner account created.", accountId };
+      stage = "create_account_data";
+      const devices = [1, 2, 3].map((node) => ({
+        id: `${accountId}-ESP32-${node}`,
+        name: `ESP32-${node}`,
+        room: "Living Room",
+        status: "offline",
+        uptime_seconds: 0,
+        account_id: accountId,
+      }));
+      const [{ error: settingsError }, { error: securityError }, { error: devicesError }] = await Promise.all([
+        supabaseAdmin.from("settings").insert({ account_id: accountId }),
+        supabaseAdmin.from("security_state").insert({ account_id: accountId }),
+        supabaseAdmin.from("devices").insert(devices),
+      ]);
+      const setupError = settingsError ?? securityError ?? devicesError;
+      if (setupError) {
+        logFailure(setupError);
+        await cleanPartialRegistration();
+        return { ok: false as const, message: ownerSignupFailureMessage(setupError) };
+      }
+
+      stage = "record_owner_registration";
+      await supabaseAdmin.rpc("write_activity", {
+        _actor: created.user.id, _action: "owner_registered", _old: null,
+        _new: { account_id: accountId, name: data.name, email: data.email }, _name: data.name, _email: data.email, _role: "owner",
+      });
+      return { ok: true as const, message: "Owner account created.", accountId };
+    } catch (error) {
+      logFailure(error);
+      try {
+        await cleanPartialRegistration();
+      } catch (cleanupError) {
+        logFailure(cleanupError);
+      }
+      return { ok: false as const, message: ownerSignupFailureMessage(error) };
+    }
   });
 
 // The account password is checked before a mailbox link is sent. No sign-in

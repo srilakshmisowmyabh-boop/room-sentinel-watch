@@ -1,10 +1,15 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { AlertTriangle, BellOff, Clock, Cpu, Home, Lock, Radar, Shield, ShieldOff, Signal, Timer, Volume2, Wifi, WifiOff, X, Zap } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { AlertTriangle, BellOff, Check, Clock, Copy, Cpu, Home, Lock, PlugZap, Radar, Shield, ShieldOff, Signal, Timer, Volume2, Wifi, WifiOff, X, Zap } from "lucide-react";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { PageHeader, Pill, modeTone, presenceTone, SignalRings, DemoBadge } from "@/components/site/primitives";
 import { RoomView } from "@/components/site/RoomView";
-import { formatDuration, useGuard, type SecurityMode } from "@/lib/demo-store";
+import { formatDuration, useGuard, type NodeInfo, type SecurityMode } from "@/lib/demo-store";
+import { canControlSecurity } from "@/lib/device-access";
+import type { DeviceRow } from "@/lib/live-store";
+import { supabase } from "@/integrations/supabase/client";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/_authenticated/dashboard")({
@@ -31,8 +36,14 @@ function Dashboard() {
   const g = useGuard();
   const now = useNow();
   const intrusion = g.presence === "INTRUSION" || g.mode === "ALARM";
+  const hasConnectedDevice = g.nodes.some((node) => node.online);
+  const canControl = canControlSecurity(g.isOwner, hasConnectedDevice);
 
   const setMode = (m: SecurityMode) => { g.setMode(m); toast.success(`Mode set to ${m}`); };
+
+  if (!g.demo && !hasConnectedDevice) {
+    return <ConnectScreen owner={g.isOwner} devices={g.devices ?? []} nodes={g.nodes} />;
+  }
 
   return (
     <div className="mx-auto max-w-7xl px-4 py-12 md:px-6">
@@ -65,12 +76,12 @@ function Dashboard() {
           <RoomView compact />
         </div>
         <div className="space-y-6">
-          <div className="glass p-5">
+          {canControl && <div className="glass p-5">
             <div className="flex items-center justify-between"><h2 className="font-semibold">Security controls</h2>{!g.isOwner && <span className="flex items-center gap-1 text-xs text-muted-foreground"><Lock className="h-3 w-3" />Owner only</span>}</div>
             <div className="mt-4 grid grid-cols-3 gap-2">
-              <ModeBtn icon={Lock} label="Arm" active={g.mode === "ARMED"} disabled={!g.isOwner} onClick={() => setMode("ARMED")} tone="success" />
-              <ModeBtn icon={Home} label="Home" active={g.mode === "HOME"} disabled={!g.isOwner} onClick={() => setMode("HOME")} tone="primary" />
-              <ModeBtn icon={ShieldOff} label="Disarm" active={g.mode === "DISARMED"} disabled={!g.isOwner} onClick={() => setMode("DISARMED")} tone="muted" />
+              <ModeBtn icon={Lock} label="Arm" active={g.mode === "ARMED"} disabled={!canControl} onClick={() => setMode("ARMED")} tone="success" />
+              <ModeBtn icon={Home} label="Home" active={g.mode === "HOME"} disabled={!canControl} onClick={() => setMode("HOME")} tone="primary" />
+              <ModeBtn icon={ShieldOff} label="Disarm" active={g.mode === "DISARMED"} disabled={!canControl} onClick={() => setMode("DISARMED")} tone="muted" />
             </div>
             <div className="mt-3 grid grid-cols-2 gap-2">
               <button disabled={!g.isOwner || g.mode !== "ALARM"} onClick={() => { g.silence(); toast("Alarm silenced"); }} className="inline-flex items-center justify-center gap-2 rounded-xl border border-border px-3 py-2.5 text-sm font-semibold transition hover:bg-accent disabled:cursor-not-allowed disabled:opacity-40"><BellOff className="h-4 w-4" />Silence / Reset</button>
@@ -78,7 +89,7 @@ function Dashboard() {
                 <Volume2 className={cn("h-4 w-4", g.buzzing && "animate-pulse")} />{g.buzzing ? "Buzzing…" : "Test Alarm"}
               </button>
             </div>
-          </div>
+          </div>}
           {g.demo && <div className="glass p-5">
             <div className="flex items-center justify-between"><h2 className="font-semibold">Demo scenarios</h2><DemoBadge className="!text-[9px]" /></div>
             <div className="mt-3 flex flex-wrap gap-2">
@@ -101,7 +112,7 @@ function AlertPanel() {
   if (g.alertDismissed) return null;
   return (
     <div className="glass p-5">
-      <div className="flex items-center justify-between"><h2 className="font-semibold">Alerts</h2><button onClick={g.dismissAlert} aria-label="Dismiss alerts" className="rounded-md p-1 text-muted-foreground hover:bg-accent"><X className="h-4 w-4" /></button></div>
+      <div className="flex items-center justify-between"><h2 className="font-semibold">Alerts</h2>{g.isOwner && <button onClick={g.dismissAlert} aria-label="Dismiss alerts" className="rounded-md p-1 text-muted-foreground hover:bg-accent"><X className="h-4 w-4" /></button>}</div>
       {recent.length === 0 ? <p className="mt-3 text-sm text-muted-foreground">No alerts. All quiet.</p> : (
         <ul className="mt-3 space-y-2">
           {recent.map((e) => (
@@ -112,6 +123,121 @@ function AlertPanel() {
           ))}
         </ul>
       )}
+    </div>
+  );
+}
+
+type ConnectionStatus = "Connected" | "Not connected" | "Waiting for data";
+
+function ConnectScreen({ owner, devices, nodes }: { owner: boolean; devices: DeviceRow[]; nodes: NodeInfo[] }) {
+  const [deviceId, setDeviceId] = useState("");
+  const [status, setStatus] = useState<ConnectionStatus>("Not connected");
+  const [pairingKey, setPairingKey] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [keyVersion, setKeyVersion] = useState(0);
+  const selectedOnline = nodes.some((node) => node.id === deviceId && node.online);
+
+  useEffect(() => {
+    if (!deviceId && devices[0]) setDeviceId(devices[0].id);
+  }, [deviceId, devices]);
+
+  useEffect(() => {
+    let active = true;
+    if (!deviceId) {
+      setStatus("Not connected");
+      return () => { active = false; };
+    }
+    if (selectedOnline) {
+      setStatus("Connected");
+      return () => { active = false; };
+    }
+    void supabase.rpc("device_has_key", { _device_id: deviceId }).then(({ data, error }) => {
+      if (active) setStatus(!error && data ? "Waiting for data" : "Not connected");
+    });
+    return () => { active = false; };
+  }, [deviceId, selectedOnline, keyVersion]);
+
+  const connect = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!owner || !devices.some((device) => device.id === deviceId)) {
+      toast.error("Choose a device in your account.");
+      return;
+    }
+    if (status !== "Not connected" && !window.confirm("Replace the current pairing key? The old key will stop working immediately.")) return;
+    setBusy(true);
+    try {
+      const { data, error } = await supabase.rpc("rotate_device_key", { _device_id: deviceId });
+      if (error || !data) {
+        toast.error("Only the account Owner can generate a pairing key for this device.");
+        return;
+      }
+      setPairingKey(data);
+      setKeyVersion((value) => value + 1);
+      setStatus("Waiting for data");
+      toast.success("Pairing key created");
+    } catch {
+      toast.error("Unable to create the pairing key. Please try again.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const statusTone = status === "Connected" ? "text-success" : status === "Waiting for data" ? "text-warning" : "text-muted-foreground";
+
+  return (
+    <div className="mx-auto max-w-3xl px-4 py-12 md:px-6">
+      <div className="glass p-6 md:p-8">
+        <div className="flex items-start gap-4">
+          <span className="grid h-12 w-12 shrink-0 place-items-center rounded-lg bg-primary/15 text-primary"><PlugZap className="h-6 w-6" /></span>
+          <div>
+            <p className="font-mono text-xs uppercase text-cyan">Device connection</p>
+            <h1 className="mt-1 text-2xl font-bold">Connect your ESP</h1>
+            <p className="mt-2 text-sm text-muted-foreground">No device connected yet. Connect your ESP to start monitoring.</p>
+          </div>
+        </div>
+
+        {owner && (
+          <div className="mt-7 space-y-5">
+            <div className="space-y-2">
+              <h2 className="font-semibold">Device status</h2>
+              {devices.length ? devices.map((device) => {
+                const connected = nodes.some((node) => node.id === device.id && node.online);
+                return <div key={device.id} className="flex flex-wrap items-center justify-between gap-2 border-b border-border py-2 text-sm">
+                  <span>{device.name} <span className="text-muted-foreground">· {device.room}</span></span>
+                  <span className={cn("font-semibold", connected ? "text-success" : "text-muted-foreground")}>{connected ? "Connected" : "Not connected"}</span>
+                </div>;
+              }) : <p className="text-sm text-muted-foreground">No configured devices are available.</p>}
+            </div>
+            <form onSubmit={connect} className="space-y-3">
+              <label htmlFor="esp-device-id" className="block text-sm font-medium">Device ID</label>
+              <Input id="esp-device-id" value={deviceId} onChange={(event) => setDeviceId(event.target.value.trim())} list="available-esp-devices" autoComplete="off" placeholder="Enter a device ID" />
+              <datalist id="available-esp-devices">{devices.map((device) => <option key={device.id} value={device.id} />)}</datalist>
+              <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
+                <span className="text-muted-foreground">Connection status</span>
+                <span className={cn("font-semibold", statusTone)} aria-live="polite">{status}</span>
+              </div>
+              <Button type="submit" disabled={busy || !deviceId}>
+                <PlugZap className="h-4 w-4" />{busy ? "Creating…" : status === "Not connected" ? "Generate pairing key" : "Replace pairing key"}
+              </Button>
+            </form>
+            {pairingKey && (
+              <div className="rounded-lg border border-border bg-muted/40 p-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <span className="text-sm font-semibold">Pairing key</span>
+                  <Button type="button" variant="outline" size="sm" onClick={() => { void navigator.clipboard.writeText(pairingKey); toast.success("Pairing key copied"); }}><Copy className="h-4 w-4" />Copy</Button>
+                </div>
+                <code className="mt-3 block break-all font-mono text-xs">{pairingKey}</code>
+                <p className="mt-2 text-xs text-muted-foreground">Shown once. Add this key to the ESP before it sends its first reading.</p>
+              </div>
+            )}
+          </div>
+        )}
+
+        <div className="mt-6 flex flex-wrap items-center gap-4">
+          {owner && <Link to="/settings" className="text-sm font-semibold text-primary hover:underline">Manage devices</Link>}
+          <Link to="/demo" className="text-sm font-semibold text-cyan hover:underline">View Demo</Link>
+        </div>
+      </div>
     </div>
   );
 }

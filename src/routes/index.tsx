@@ -41,8 +41,8 @@ function Home() {
             </h1>
             <p className="mt-6 max-w-lg text-lg text-muted-foreground">Privacy-first human-presence sensing for smarter home security.</p>
             <div className="mt-8 flex flex-wrap gap-3">
-              <Link to="/dashboard" className="group inline-flex items-center gap-2 rounded-xl bg-brand px-6 py-3.5 font-semibold text-primary-foreground glow transition hover:-translate-y-0.5">
-                Explore Dashboard <ArrowRight className="h-4 w-4 transition group-hover:translate-x-1" />
+              <Link to="/demo" className="group inline-flex items-center gap-2 rounded-xl bg-brand px-6 py-3.5 font-semibold text-primary-foreground glow transition hover:-translate-y-0.5">
+                Try Demo Mode <ArrowRight className="h-4 w-4 transition group-hover:translate-x-1" />
               </Link>
               <Link to="/how-it-works" className="inline-flex items-center gap-2 rounded-xl border border-border bg-glass px-6 py-3.5 font-semibold backdrop-blur transition hover:bg-accent">
                 How It Works

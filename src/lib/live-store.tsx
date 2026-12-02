@@ -28,7 +28,7 @@ export interface LiveExtras extends AuthState {
   devices?: DeviceRow[];
 }
 
-export function useAuthState(): AuthState {
+export function useAuthState(enabled = true): AuthState {
   const router = useRouter();
   const [st, setSt] = useState<Omit<AuthState, "signOut">>({ authReady: false, signedIn: false, userId: null, email: null, accountId: null, displayName: null, authRole: null });
 
@@ -49,6 +49,10 @@ export function useAuthState(): AuthState {
   }, []);
 
   useEffect(() => {
+    if (!enabled) {
+      setSt({ authReady: true, signedIn: false, userId: null, email: null, accountId: null, displayName: null, authRole: null });
+      return;
+    }
     load();
     const { data } = supabase.auth.onAuthStateChange((event) => {
       if (event !== "SIGNED_IN" && event !== "SIGNED_OUT" && event !== "USER_UPDATED") return;
@@ -59,7 +63,7 @@ export function useAuthState(): AuthState {
     const interval = setInterval(() => { load(); }, 15000);
     const channel = supabase.channel("senseguard-membership").on("postgres_changes", { event: "UPDATE", schema: "public", table: "user_roles" }, () => { load(); router.invalidate(); }).subscribe();
     return () => { data.subscription.unsubscribe(); window.removeEventListener("senseguard-membership-updated", membershipChanged); clearInterval(interval); supabase.removeChannel(channel); };
-  }, [load, router]);
+  }, [enabled, load, router]);
 
   const signOut = useCallback(async () => {
     await supabase.auth.signOut();
@@ -83,7 +87,7 @@ export function useLiveGuard(enabled: boolean, auth: AuthState) {
 
   const accountId = auth.accountId;
   const fetchers = useMemo(() => ({
-    devices: async () => { if (!accountId) return; const { data } = await supabase.from("devices").select("*").eq("account_id", accountId).order("id"); if (data) setDevices(data); },
+    devices: async () => { if (!accountId) return; const { data } = await supabase.from("devices").select("*").eq("account_id", accountId).neq("status", "removed").order("id"); if (data) setDevices(data); },
     presence_events: async () => { if (!accountId) return; const { data } = await supabase.from("presence_events").select("*").eq("account_id", accountId).order("ts", { ascending: false }).limit(300); if (data) setEvents(data); },
     alerts: async () => { if (!accountId) return; const { data } = await supabase.from("alerts").select("*").eq("account_id", accountId).order("created_at", { ascending: false }).limit(200); if (data) setAlerts(data); },
     security_state: async () => { if (!accountId) return; const { data } = await supabase.from("security_state").select("*").eq("account_id", accountId).maybeSingle(); if (data) setSecurity(data); },

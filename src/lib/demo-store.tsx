@@ -5,6 +5,7 @@
  * consume the `useGuard()` interface below.
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useLocation } from "@tanstack/react-router";
 import { useLiveGuard, useAuthState, type AuthState, type LiveExtras } from "./live-store";
 
 export type SecurityMode = "DISARMED" | "HOME" | "ARMED" | "ALARM";
@@ -164,13 +165,15 @@ function useDemoGuard() {
 const DEMO_KEY = "senseguard-demo-mode";
 
 export function GuardProvider({ children }: { children: ReactNode }) {
-  const auth: AuthState = useAuthState();
+  const location = useLocation();
+  const isPublicDemo = location.pathname === "/demo" || location.pathname.startsWith("/demo/");
+  const auth: AuthState = useAuthState(!isPublicDemo);
   const [demo, setDemoState] = useState(false);
   useEffect(() => { setDemoState(localStorage.getItem(DEMO_KEY) === "1"); }, []);
   const setDemo = useCallback((v: boolean) => { localStorage.setItem(DEMO_KEY, v ? "1" : "0"); setDemoState(v); }, []);
 
   const demoApi = useDemoGuard();
-  const live = useLiveGuard(!demo && auth.signedIn, auth);
+  const live = useLiveGuard(!isPublicDemo && !demo && auth.signedIn, auth);
   const base = demo || !auth.signedIn ? demoApi : { ...demoApi, ...live.state };
   const role: Role = auth.authRole ?? "viewer";
 
