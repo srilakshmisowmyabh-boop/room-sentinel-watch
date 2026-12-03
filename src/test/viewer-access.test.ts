@@ -6,6 +6,7 @@ import {
   hashPasskey,
   IP_FAIL_LIMIT,
   LOCKOUT_WINDOW_MINUTES,
+  ownerSignupFailureMessage,
   ownerSignupSchema,
   viewerAccessSchema,
   verifyViewerPassword,
@@ -43,5 +44,20 @@ describe("Account forms", () => {
     const legacy = await hashPasskey("legacy-passkey");
     expect(await verifyViewerPassword("legacy-passkey", null, legacy)).toBe(true);
     expect(await verifyViewerPassword("wrong-password", null, legacy)).toBe(false);
+  });
+});
+
+describe("Owner signup errors", () => {
+  it("identifies an email that is already registered", () => {
+    expect(ownerSignupFailureMessage({ code: "email_exists", message: "User already registered" }))
+      .toBe("This email is already in use. Please sign in or use a different email.");
+  });
+  it("explains weak password rejection", () => {
+    expect(ownerSignupFailureMessage({ code: "weak_password", message: "Password should be stronger" }))
+      .toBe("The password is too weak. Use at least 8 characters and choose a different password.");
+  });
+  it("explains signup rate limits", () => {
+    expect(ownerSignupFailureMessage({ status: 429, message: "Too many requests" }))
+      .toBe("Too many account creation attempts. Please wait a few minutes and try again.");
   });
 });

@@ -17,3 +17,4 @@
 - Public registration provisions its own tenant; Owner/Viewer role claims and account IDs are server assigned, Viewer credentials are account-scoped, and Viewer sessions require verified email. Why: public signup and shared access must not cross tenant or mailbox boundaries.
 - Viewer revocation sets membership revoked_at before banning the Auth account; all membership policies exclude revoked rows. Why: existing tokens immediately lose database access and future sign-ins are blocked.
 - Owner Viewer management uses authenticated server functions and owner-scoped database RPCs. Why: private emails and sign-in timestamps never appear in public queries.
+- The `/demo` route uses static sample data and disables live data fetchers; ESP removal is Owner-checked server-side, revokes its key, and preserves event history. Why: public demos cannot reach tenant data, and hardware changes cannot bypass account authorization.
